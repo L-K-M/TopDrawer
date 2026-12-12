@@ -1,4 +1,4 @@
-name: GLM 5.3 PR Review
+name: GoodPrompt PR Review
 
 on:
   pull_request_target:
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   review:
-    name: Review PR with GLM 5.3
+    name: Review PR with GoodPrompt
     # A ZAI_REVIEW_RUNNER repository variable (e.g. truenas) moves the review
     # to self-hosted runners with that label; unset, GitHub hosts it.
     runs-on: ${{ vars.ZAI_REVIEW_RUNNER || 'ubuntu-latest' }}
@@ -38,13 +38,13 @@ jobs:
       ${{ github.event.pull_request.draft == false &&
           github.event.pull_request.head.repo.full_name == github.repository }}
     env:
-      ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
+      ZAI_API_KEY: ${{ secrets.GOODPROMPT_API_KEY }}
     steps:
       - name: Record when the review started
         if: ${{ env.ZAI_API_KEY != '' }}
         run: echo "REVIEW_STARTED_AT=$(date -u +%s)" >> "$GITHUB_ENV"
 
-      - name: Z.ai Code Review
+      - name: GoodPrompt Code Review
         id: review
         if: ${{ env.ZAI_API_KEY != '' }}
         # Wall clock here is the sum of the model requests: the action sends one
@@ -55,23 +55,22 @@ jobs:
         # former 90 min budget twice in a row while posting nothing. 170 min
         # covers roughly 27 chunks at that mean, so a diff half again the size
         # of #89 still fits.
+        # Old provider timings above do not predict GoodPrompt latency.
+        # Measure full PRs before relying on this budget for large changes.
         timeout-minutes: 170
         # Pin privileged third-party actions to an immutable commit.
-        # 7e2222d = v0.0.17. Verify before bumping:
-        #   git ls-remote https://github.com/L-K-M/zai-code-review 'refs/tags/v0.0.17*'
-        uses: L-K-M/zai-code-review@7e2222dd5ea9f0c36f9c3683118752ab424d2b35
+        uses: L-K-M/zai-code-review@e0c11ca1ac9ed723dffe956e29fd412bb01308b0
         with:
           ZAI_API_KEY: ${{ env.ZAI_API_KEY }}
-          # StepFun reviews routine chunks and rate-limited deep chunks.
-          # GLM remains the deep reviewer and fast-tier backstop.
-          FAST_API_KEY: ${{ secrets.STEPFUN_API_KEY }}
-          FAST_API_URL: https://api.stepfun.ai/step_plan/v1/chat/completions
-          FAST_MODEL: step-5
-          ZAI_MODEL: glm-5.3
-          ZAI_MODEL_FAST: glm-5.3-flash
-          ZAI_REASONING_EFFORT: high
+          # Owner-approved GoodPrompt receives PR diffs and this gateway key.
+          # Verified at e0c11ca1: ZAI_API_URL is the primary HTTPS endpoint.
+          # Recheck input behavior before changing the action pin or URL.
+          ZAI_API_URL: https://prompt.pyramid-deliveries.ch/v1/chat/completions
+          ZAI_MODEL: review-deep
+          ZAI_MODEL_FAST: review-initial
           ZAI_MAX_OUTPUT_TOKENS: 32768
-          ZAI_REQUEST_TIMEOUT_SECONDS: 900
+          # GoodPrompt allows 30 minutes per request; 31 adds network margin.
+          ZAI_REQUEST_TIMEOUT_SECONDS: 1860
           # A follow-up round reviews the delta since the last fully reviewed
           # head plus a bounded rotating sample of the rest, so a PR that gets
           # eight review rounds does not re-review all of itself eight times.
@@ -88,7 +87,7 @@ jobs:
           # the action then retries with. Bigger chunks would hit that more
           # often, not less.
           MAX_CHUNK_CHARS: 25000
-          ZAI_REVIEWER_NAME: GLM 5.3 Code Review
+          ZAI_REVIEWER_NAME: GoodPrompt Code Review
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Report an unfinished review on the PR
@@ -121,7 +120,7 @@ jobs:
 
           notice="${RUNNER_TEMP}/review-unfinished.md"
           {
-            echo "### GLM 5.3 Code Review did not finish"
+            echo "### GoodPrompt Code Review did not finish"
             echo
             echo "The reviewer ${summary}, so this revision has no findings. Read the missing review as missing, not as a clean one."
             echo
@@ -131,12 +130,12 @@ jobs:
           } > "$notice"
 
           cat "$notice" >> "$GITHUB_STEP_SUMMARY"
-          echo "::error title=GLM 5.3 review did not finish::The reviewer ${summary}. No findings were posted for this revision."
+          echo "::error title=GoodPrompt review did not finish::The reviewer ${summary}. No findings were posted for this revision."
 
           gh api --method POST \
             "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
             -F "body=@${notice}"
 
-      - name: Skip when Z.ai API key is unavailable
+      - name: Skip when GoodPrompt key is unavailable
         if: ${{ env.ZAI_API_KEY == '' }}
-        run: echo "Skipping Z.ai review because ZAI_API_KEY is not configured."
+        run: echo "::warning title=GoodPrompt review skipped::GOODPROMPT_API_KEY is not configured; automated review is disabled for this PR."
