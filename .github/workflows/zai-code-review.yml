@@ -47,16 +47,9 @@ jobs:
       - name: GoodPrompt Code Review
         id: review
         if: ${{ env.ZAI_API_KEY != '' }}
-        # Wall clock here is the sum of the model requests: the action sends one
-        # request per chunk of patch and waits each one out, so it tracks diff
-        # size. Measured on Seance PR #89 (29 reviewed files, +5856/-205): a clean
-        # revision took 16 chunks at a 4.7 min mean, 76 min total; the next one
-        # needed 17 chunks at a 6.2 min mean, about 105 min, and overran the
-        # former 90 min budget twice in a row while posting nothing. 170 min
-        # covers roughly 27 chunks at that mean, so a diff half again the size
-        # of #89 still fits.
-        # Old provider timings above do not predict GoodPrompt latency.
-        # Measure full PRs before relying on this budget for large changes.
+        # Each patch chunk makes a sequential gateway request. At the
+        # 31-minute cap, this 170-minute step can complete at most
+        # 5 requests. Measure GoodPrompt latency on large full PRs.
         timeout-minutes: 170
         # Pin privileged third-party actions to an immutable commit.
         uses: L-K-M/zai-code-review@e0c11ca1ac9ed723dffe956e29fd412bb01308b0
@@ -75,7 +68,7 @@ jobs:
           # head plus a bounded rotating sample of the rest, so a PR that gets
           # eight review rounds does not re-review all of itself eight times.
           # The first review of a PR has no state to compare against and still
-          # runs full, which is what the budget above is sized for. Override per
+          # runs full; confirm its budget with measured runs. Override per
           # PR with a zai-review:full / zai-review:hybrid / zai-review:incremental
           # label, applied before the push that triggers the next review.
           ZAI_REVIEW_MODE: hybrid
