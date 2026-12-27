@@ -54,7 +54,20 @@ if (($#)); then "$@"; fi
 echo "installed and checked $(rpm -q "$name")"
 '
 
+# Registries time out now and then: try three times.
+download() {
+  local attempt
+  if docker image inspect "$1" >/dev/null 2>&1; then return; fi
+  for attempt in 1 2 3; do
+    docker pull --quiet "$1" >/dev/null && return
+    echo "could not download $1 (attempt $attempt)" >&2
+    sleep $((attempt * 15))
+  done
+  return 1
+}
+
 for image in $IMAGES; do
   echo "== $image: $(basename "$RPM")"
+  download "$image"
   docker run --rm -i -e OPTIONAL_LIBRARIES "$image" bash -euo pipefail -c "$CHECK" bash "$@" < "$RPM"
 done
