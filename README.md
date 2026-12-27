@@ -155,10 +155,13 @@ launching and running-app state, and a GTK4 + layer-shell frontend
 (`topdrawer-shell`) that today draws a first dock strip on compositors implementing
 wlr-layer-shell (KDE Plasma 6, sway, hyprland, COSMIC); on GNOME the daemon runs but
 the frontend exits by design (a Shell extension is planned). Releases attach a
-`TopDrawer-<version>-amd64.deb` for Ubuntu 24.04 and newer:
+`TopDrawer-<version>-amd64.deb` for Ubuntu 24.04 and newer, and a
+`topdrawer-<version>-1.x86_64.rpm` for Fedora and openSUSE:
 
 ```sh
-sudo apt install ./TopDrawer-<version>-amd64.deb
+sudo apt install ./TopDrawer-<version>-amd64.deb                          # Ubuntu
+sudo dnf install ./topdrawer-<version>-1.x86_64.rpm                       # Fedora
+sudo zypper install --allow-unsigned-rpm ./topdrawer-<version>-1.x86_64.rpm   # openSUSE
 systemctl --user enable --now topdrawerd
 ```
 

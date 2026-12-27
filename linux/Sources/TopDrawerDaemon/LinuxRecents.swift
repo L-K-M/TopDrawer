@@ -1,8 +1,5 @@
 import Foundation
 import MacDring
-#if canImport(FoundationXML)
-import FoundationXML   // XMLParser lives here on Linux, in Foundation on macOS.
-#endif
 #if os(Linux)
 import CShims
 #endif
@@ -27,31 +24,30 @@ extension RecentEntry {
 /// the file's text — so it unit-tests against fixtures on either platform. Each
 /// `<bookmark href="file://…" visited="…" …>` becomes a `RecentFileHit` ranked by its
 /// `visited` (last-opened) timestamp, falling back to `modified` then `added`.
+///
+/// It scans the start tags itself (`XMLTagScanner`) because Foundation's `XMLParser`
+/// links `libxml2.so.2` into the daemon, and libxml2 2.14 changed that library name:
+/// a package built on Ubuntu 24.04 then doesn't install on Ubuntu 26.04 or openSUSE
+/// Tumbleweed.
 public enum XbelParser {
     public static func parse(_ xml: String) -> [RecentFileHit] {
-        let collector = BookmarkCollector()
-        let parser = XMLParser(data: Data(xml.utf8))
-        parser.delegate = collector
-        parser.parse()
-        return collector.hits
+        var scanner = XMLTagScanner(xml)
+        var hits: [RecentFileHit] = []
+        while let attributes = scanner.nextStartTag(named: "bookmark") {
+            if let hit = recentFile(attributes) { hits.append(hit) }
+        }
+        return hits
     }
-}
 
-private final class BookmarkCollector: NSObject, XMLParserDelegate {
-    var hits: [RecentFileHit] = []
-
-    func parser(_ parser: XMLParser, didStartElement elementName: String,
-                namespaceURI: String?, qualifiedName: String?,
-                attributes: [String: String]) {
-        guard elementName == "bookmark",
-              let href = attributes["href"],
-              let url = URL(string: href), url.isFileURL else { return }
+    private static func recentFile(_ attributes: [String: String]) -> RecentFileHit? {
+        guard let href = attributes["href"],
+              let url = URL(string: href), url.isFileURL else { return nil }
         // Rank by when the file was last opened; older exporters omit `visited`, so fall
         // back to `modified` then `added`.
         guard let stamp = attributes["visited"] ?? attributes["modified"] ?? attributes["added"],
-              let date = Self.parseTimestamp(stamp) else { return }
+              let date = parseTimestamp(stamp) else { return nil }
         let fileURL = url.standardizedFileURL
-        hits.append(RecentFileHit(url: fileURL, name: fileURL.lastPathComponent, date: date))
+        return RecentFileHit(url: fileURL, name: fileURL.lastPathComponent, date: date)
     }
 
     /// XBEL timestamps are ISO-8601 (`2024-06-03T12:00:00Z`), sometimes with fractional
@@ -62,8 +58,157 @@ private final class BookmarkCollector: NSObject, XMLParserDelegate {
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
     }()
-    static func parseTimestamp(_ s: String) -> Date? {
+    private static func parseTimestamp(_ s: String) -> Date? {
         isoPlain.date(from: s) ?? isoFractional.date(from: s)
+    }
+}
+
+/// Reads the start tags of an XML document, enough for the flat attributes XBEL uses.
+/// Comments, CDATA, processing instructions and the DOCTYPE are skipped, so a tag inside
+/// them doesn't count. Malformed markup ends the scan; tags before it were still returned.
+struct XMLTagScanner {
+    private let bytes: [UInt8]
+    private var index = 0
+
+    init(_ xml: String) { bytes = Array(xml.utf8) }
+
+    /// The decoded attributes of the next `<name …>` or `<name …/>`, or nil at the end.
+    mutating func nextStartTag(named name: String) -> [String: String]? {
+        while let open = bytes[index...].firstIndex(of: UInt8(ascii: "<")) {
+            index = open + 1
+            if skip("!--") {
+                guard skip(past: "-->") else { return nil }
+            } else if skip("![CDATA[") {
+                guard skip(past: "]]>") else { return nil }
+            } else if skip("?") {
+                guard skip(past: "?>") else { return nil }
+            } else if skip("!") {
+                guard skipDeclaration() else { return nil }
+            } else if skip("/") {
+                guard skip(past: ">") else { return nil }
+            } else {
+                let tag = readName()
+                guard !tag.isEmpty, let attributes = readAttributes() else { return nil }
+                if tag == name { return attributes }
+            }
+        }
+        index = bytes.count
+        return nil
+    }
+
+    /// `name="value"` pairs up to and including the closing `>` or `/>`.
+    private mutating func readAttributes() -> [String: String]? {
+        var attributes: [String: String] = [:]
+        while true {
+            skipWhitespace()
+            if skip(">") || skip("/>") { return attributes }
+            let name = readName()
+            skipWhitespace()
+            guard !name.isEmpty, skip("=") else { return nil }
+            skipWhitespace()
+            guard index < bytes.count else { return nil }
+            let quote = bytes[index]
+            guard quote == UInt8(ascii: "\"") || quote == UInt8(ascii: "'"),
+                  let end = bytes[(index + 1)...].firstIndex(of: quote) else { return nil }
+            guard let value = Self.decode(bytes[(index + 1)..<end]) else { return nil }
+            attributes[name] = value
+            index = end + 1
+        }
+    }
+
+    /// A DOCTYPE: quoted strings and a bracketed internal subset may both contain `>`.
+    private mutating func skipDeclaration() -> Bool {
+        var depth = 0
+        while index < bytes.count {
+            let byte = bytes[index]
+            index += 1
+            switch byte {
+            case UInt8(ascii: "\""), UInt8(ascii: "'"):
+                guard let end = bytes[index...].firstIndex(of: byte) else { return false }
+                index = end + 1
+            case UInt8(ascii: "["): depth += 1
+            case UInt8(ascii: "]"): depth -= 1
+            case UInt8(ascii: ">") where depth <= 0: return true
+            default: break
+            }
+        }
+        return false
+    }
+
+    private mutating func readName() -> String {
+        let start = index
+        while index < bytes.count, !Self.endsName(bytes[index]) { index += 1 }
+        return String(decoding: bytes[start..<index], as: UTF8.self)
+    }
+
+    private mutating func skipWhitespace() {
+        while index < bytes.count, Self.isWhitespace(bytes[index]) { index += 1 }
+    }
+
+    /// Consumes `literal` if it is next.
+    private mutating func skip(_ literal: StaticString) -> Bool {
+        let wanted = UnsafeBufferPointer(start: literal.utf8Start, count: literal.utf8CodeUnitCount)
+        guard bytes[index...].starts(with: wanted) else { return false }
+        index += wanted.count
+        return true
+    }
+
+    /// Moves behind the next occurrence of `terminator`.
+    private mutating func skip(past terminator: StaticString) -> Bool {
+        while index < bytes.count {
+            if skip(terminator) { return true }
+            index += 1
+        }
+        return false
+    }
+
+    /// Replaces the predefined entities and character references. An unknown or
+    /// unterminated reference is an error, as in any XML parser without a DTD.
+    private static func decode(_ raw: ArraySlice<UInt8>) -> String? {
+        guard raw.contains(UInt8(ascii: "&")) else { return String(decoding: raw, as: UTF8.self) }
+        var text = ""
+        var rest = raw
+        while let ampersand = rest.firstIndex(of: UInt8(ascii: "&")) {
+            text += String(decoding: rest[..<ampersand], as: UTF8.self)
+            guard let end = rest[ampersand...].firstIndex(of: UInt8(ascii: ";")),
+                  let character = character(for: String(decoding: rest[(ampersand + 1)..<end], as: UTF8.self))
+            else { return nil }
+            text.append(character)
+            rest = rest[(end + 1)...]
+        }
+        return text + String(decoding: rest, as: UTF8.self)
+    }
+
+    private static func character(for reference: String) -> Character? {
+        switch reference {
+        case "amp": return "&"
+        case "lt": return "<"
+        case "gt": return ">"
+        case "quot": return "\""
+        case "apos": return "'"
+        default: break
+        }
+        let code: UInt32?
+        if reference.hasPrefix("#x") {
+            code = UInt32(reference.dropFirst(2), radix: 16)
+        } else if reference.hasPrefix("#") {
+            code = UInt32(reference.dropFirst())
+        } else {
+            code = nil
+        }
+        guard let code, code != 0, let scalar = Unicode.Scalar(code) else { return nil }
+        return Character(scalar)
+    }
+
+    private static func isWhitespace(_ byte: UInt8) -> Bool {
+        byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\n")
+            || byte == UInt8(ascii: "\t") || byte == UInt8(ascii: "\r")
+    }
+
+    private static func endsName(_ byte: UInt8) -> Bool {
+        isWhitespace(byte) || byte == UInt8(ascii: "=") || byte == UInt8(ascii: ">")
+            || byte == UInt8(ascii: "/") || byte == UInt8(ascii: "<")
+            || byte == UInt8(ascii: "\"") || byte == UInt8(ascii: "'")
     }
 }
 

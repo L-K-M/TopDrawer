@@ -51,8 +51,9 @@ fails on any diff against it.
 The Linux port builds with SwiftPM only: `swift build` at the root (the shared core,
 target `MacDring`) and `swift build --package-path linux` (daemon + shell). Its tests,
 the `.deb` packaging (`linux/packaging/build-deb.sh`), and the D-Bus interface are
-documented in `linux/README.md`; the release workflow attaches the `.deb` to each
-GitHub Release.
+documented in `linux/README.md`; the release workflow attaches the `.deb`, and the
+`.rpm` that `scripts/build-rpm.sh` repacks from it, to each GitHub Release. A file
+added to the `.deb` also goes into `rpm/topdrawer.spec`.
 
 The app icon is derived from the master artwork `Tools/AppIcon-source.png`
 (an open wooden drawer of glowing app tiles). `Tools/README.md` documents how

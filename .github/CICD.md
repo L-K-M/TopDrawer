@@ -66,7 +66,7 @@ To redo a botched release, delete the tag and the Release on GitHub, then re-tag
 
 `release.yml` also produces `TopDrawer-<version>-amd64.deb` for the Linux port (the
 `topdrawerd` daemon and the `topdrawer-shell` layer-shell frontend — see
-[`linux/README.md`](../linux/README.md)). Four jobs, deliberately decoupled from the macOS
+[`linux/README.md`](../linux/README.md)) and the same files as an `.rpm`. Five jobs, deliberately decoupled from the macOS
 path (a Linux failure never blocks or alters the macOS release; the `.deb` is simply absent):
 
 1. **`linux-test`** reuses `linux-ci.yml` as a `workflow_call`, so the exact Linux CI job
@@ -86,14 +86,19 @@ path (a Linux failure never blocks or alters the macOS release; the `.deb` is si
    (`Version: 2.2.0~beta.1`, which sorts before `2.2.0`); the release asset keeps the
    tag's hyphenated spelling (`TopDrawer-2.2.0-beta.1-amd64.deb`), since `~` is unsafe in
    GitHub asset names.
-3. **`linux-smoke`** installs the artifact with `apt` into a pristine, digest-pinned
-   `ubuntu:24.04` container — so `Depends` must resolve on their own — then checks that
+3. **`linux-smoke`** installs the artifact with `apt` into pristine, digest-pinned
+   `ubuntu:24.04` and `ubuntu:26.04` containers — so `Depends` must resolve on their own — then checks that
    `topdrawerd --version` and `topdrawer-shell --version` print exactly the tag's version
    (the latter also proves the vendored library loads), and that `Ping` over a throwaway
    `dbus-run-session` bus answers with it.
-4. **`publish-linux`** waits for the macOS `release` job, uploads the `.deb` with
+4. **`linux-rpm`** repacks the same `.deb` with
+   [`scripts/build-rpm.sh`](../scripts/build-rpm.sh) and `rpm/topdrawer.spec`, then installs
+   the `.rpm` in clean Fedora and openSUSE Tumbleweed containers with
+   [`scripts/test-rpm.sh`](../scripts/test-rpm.sh) and checks both `--version` outputs.
+   Linux CI does the same with its test package on every pull request.
+5. **`publish-linux`** waits for the macOS `release` job, uploads both packages with
    `gh release upload`, appends a Linux section to the release notes, and downloads and
-   byte-compares the published asset, removing it on mismatch — the macOS verify rule.
+   byte-compares the published assets, removing one on mismatch — the macOS verify rule.
 
 Build it locally with a Swift toolchain, `dpkg-dev`, `binutils`, `lintian`, and
 gtk4-layer-shell installed: `linux/packaging/build-deb.sh 2.2.0`.
@@ -179,7 +184,7 @@ Until then, none are needed.
   the same version.
 - **Wrong Swift container on a Linux job** — the `swift:6.3-noble` digest is pinned in two
   places (`linux-ci.yml` and `release.yml`'s `linux-deb` job); bump both together so the
-  toolchain CI tests is the toolchain that packages, and bump the `ubuntu:24.04` digest of
+  toolchain CI tests is the toolchain that packages, and bump the Ubuntu digests of
   `linux-smoke` alongside.
 - **`linux-deb` fails in lintian** — the log lists the tags; `build-deb.sh` fails only on
   errors (`E:`). Fix the package layout rather than suppressing, unless the tag is a known

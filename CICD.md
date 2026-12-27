@@ -66,12 +66,13 @@ Both files are attached to a GitHub Release (named `Top Drawer <version>`, with 
 
 ### Linux (`.deb`)
 
-Four more jobs run in parallel with the macOS ones and are deliberately decoupled from them — a Linux failure never blocks or changes the macOS release; the `.deb` is simply absent:
+Five more jobs run in parallel with the macOS ones and are deliberately decoupled from them — a Linux failure never blocks or changes the macOS release; the `.deb` is simply absent:
 
 1. **`linux-test`** — `linux-ci.yml` reused as a `workflow_call`, so the exact Linux CI job runs on the tagged commit first.
 2. **`linux-deb`** — in the pinned `swift:6.3-noble` container: builds gtk4-layer-shell v1.3.0 from source (the shared composite action `.github/actions/setup-gtk4-layer-shell`), then runs `linux/packaging/build-deb.sh <version>`, which stamps the version, builds `topdrawerd` + `topdrawer-shell` with the Swift runtime linked statically, computes `Depends` with `dpkg-shlibdeps`, vendors gtk4-layer-shell under `/usr/lib/topdrawer/`, generates the license notices (`/usr/share/doc/topdrawer/copyright` and `Third-Party-Notices.txt`), and runs `lintian` (errors fail the job). The job then checks the notices inside the package before uploading it. A pre-release version becomes a Debian `~` version inside the package (`Version: 2.2.0~beta.1`, which sorts before `2.2.0`); the asset keeps the tag's hyphenated spelling, `TopDrawer-2.2.0-beta.1-amd64.deb`.
-3. **`linux-smoke`** — installs that file with `apt` into a pristine, digest-pinned `ubuntu:24.04` container, checks both executables' `--version` print exactly the tag's version, checks the shell resolved the vendored library and the copyright file was installed, and checks the daemon's `Ping` over a throwaway session bus answers with it.
-4. **`publish-linux`** — after the macOS release exists: uploads the `.deb` with `gh release upload`, appends a Linux section to the release notes, and downloads and byte-compares the published asset (removing it on mismatch), mirroring the macOS verify step.
+3. **`linux-smoke`** — installs that file with `apt` into pristine, digest-pinned `ubuntu:24.04` and `ubuntu:26.04` containers, checks both executables' `--version` print exactly the tag's version, checks the shell resolved the vendored library and the copyright file was installed, and checks the daemon's `Ping` over a throwaway session bus answers with it.
+4. **`linux-rpm`** — repacks the same `.deb` with `scripts/build-rpm.sh` and `rpm/topdrawer.spec`, installs the `.rpm` in clean Fedora and openSUSE Tumbleweed containers (`scripts/test-rpm.sh`) and checks both `--version` outputs there. Linux CI does the same with its test package on every pull request.
+5. **`publish-linux`** — after the macOS release exists: uploads both packages with `gh release upload`, appends a Linux section to the release notes, and downloads and byte-compares the published assets (removing one on mismatch), mirroring the macOS verify step.
 
 ## Secrets
 

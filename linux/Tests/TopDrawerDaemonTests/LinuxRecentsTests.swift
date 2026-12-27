@@ -39,6 +39,61 @@ final class LinuxRecentsTests: XCTestCase {
         XCTAssertTrue(XbelParser.parse("").isEmpty)
     }
 
+    /// GTK escapes `&` and quotes in hrefs; GLib writes `'` as `&apos;` or `&#39;`.
+    func testParseDecodesEntitiesInHrefs() {
+        let xml = """
+        <xbel><bookmark href="file:///home/alice/Tom%20&amp;%20Jerry&apos;s%20&#39;95&#x27;.txt" visited="2026-08-20T12:00:00Z"/></xbel>
+        """
+        XCTAssertEqual(XbelParser.parse(xml).map(\.name), ["Tom & Jerry's '95'.txt"])
+    }
+
+    /// The files GTK writes: a namespace per application, nested metadata, `>` inside a
+    /// quoted value, and single quotes.
+    func testParseReadsBookmarksWithNestedMetadata() {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <xbel version="1.0"
+              xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks"
+              xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info">
+          <bookmark href="file:///home/alice/a.txt" added="2026-08-01T09:00:00.123456Z" modified="2026-08-02T09:00:00.123456Z" visited="2026-08-20T12:00:00.123456Z">
+            <info>
+              <metadata owner="http://freedesktop.org">
+                <mime:mime-type type="text/plain"/>
+                <bookmark:applications>
+                  <bookmark:application name="gedit" exec="&apos;gedit %u&apos;" modified="2026-08-02T09:00:00.123456Z" count="2"/>
+                </bookmark:applications>
+              </metadata>
+            </info>
+          </bookmark>
+          <bookmark href='file:///home/alice/b.txt'
+                    title="x > y"
+                    visited='2026-08-21T12:00:00Z'></bookmark>
+        </xbel>
+        """
+        XCTAssertEqual(XbelParser.parse(xml).map(\.url.path), ["/home/alice/a.txt", "/home/alice/b.txt"])
+    }
+
+    func testParseSkipsCommentsCDATAAndDoctype() {
+        let hidden = #"<bookmark href="file:///hidden.txt" visited="2026-08-20T12:00:00Z"/>"#
+        let xml = """
+        <?xml version="1.0"?>
+        <!DOCTYPE xbel PUBLIC "+//IDN python.org//DTD XBEL 1.0//EN" "http://example.com/a>b.dtd" [<!ENTITY x "]>">]>
+        <xbel><!-- \(hidden) --><title><![CDATA[\(hidden)]]></title>
+        <bookmark href="file:///shown.txt" visited="2026-08-20T12:00:00Z"/></xbel>
+        """
+        XCTAssertEqual(XbelParser.parse(xml).map(\.url.path), ["/shown.txt"])
+    }
+
+    /// A file cut off mid-write still yields the bookmarks before the damage.
+    func testParseKeepsBookmarksBeforeMalformedMarkup() {
+        let good = #"<xbel><bookmark href="file:///a.txt" visited="2026-08-20T12:00:00Z"/>"#
+        for tail in [#"<bookmark href="file:///b.t"#, #"<bookmark href=file:///b.txt visited="x"/>"#,
+                     #"<bookmark href="file:///b&nope;.txt" visited="2026-08-20T12:00:00Z"/>"#,
+                     "<", "<!-- open", "<bookmark", "<![CDATA[", "<!DOCTYPE [", "<?pi", "</xbel"] {
+            XCTAssertEqual(XbelParser.parse(good + tail).map(\.url.path), ["/a.txt"], tail)
+        }
+    }
+
     // MARK: - Window / sort
 
     func testHitsAreWithinWindowNewestFirst() {

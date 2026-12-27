@@ -193,6 +193,14 @@ Remove with `sudo apt remove topdrawer` (after `systemctl --user disable --now
 topdrawerd`). The Swift runtime is linked statically, so the package depends on no
 Swift installation.
 
+On Fedora and openSUSE install `topdrawer-<version>-1.x86_64.rpm` instead. It has the
+same files; only the dependencies carry their names there:
+
+```sh
+sudo dnf install ./topdrawer-<version>-1.x86_64.rpm                            # Fedora
+sudo zypper install --allow-unsigned-rpm ./topdrawer-<version>-1.x86_64.rpm    # openSUSE
+```
+
 To build the package yourself — `dpkg-dev`, `binutils`, `python3` and (optionally)
 `lintian` installed, gtk4-layer-shell built from source per the CI recipe in
 `.github/actions/setup-gtk4-layer-shell/action.yml`:
@@ -207,9 +215,15 @@ The script's header documents what it stages, how `Depends` are computed
 license come from). It generates the license notices from the resolved checkouts,
 the toolchain and `linux/packaging/licenses/`, and fails when a package has no
 license text or the binaries link a runtime the notices don't name. The release
-workflow runs the same script, then installs the result into a pristine
-`ubuntu:24.04` container and checks `--version` and a D-Bus `Ping` before attaching
-it to the release.
+workflow runs the same script, then installs the result into pristine Ubuntu 24.04
+and 26.04 containers and checks `--version` and a D-Bus `Ping` before attaching it to
+the release.
+
+`scripts/build-rpm.sh <file.deb>` repacks a finished `.deb` as an `.rpm` (needs
+`dpkg-deb` and `rpmbuild`). `rpm/topdrawer.spec` lists the packaged files, so a file
+added to the `.deb` fails the build until the spec names it.
+`scripts/test-rpm.sh <file.rpm>` installs it in clean Fedora and openSUSE containers
+and checks every linked library (needs Docker).
 
 ## Seed a launcher document
 
