@@ -100,3 +100,37 @@ jobs:
           grep -q 'Unicode, Inc\.' "$doc/Third-Party-Notices.txt"
           grep -q '^swift-nio ' "$doc/Third-Party-Notices.txt"
           grep -q 'Sophie Winter' "$doc/copyright"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        with:
+          name: linux-ci-deb
+          path: dist/topdrawer-ci.deb
+          if-no-files-found: error
+          retention-days: 3
+
+  # The .rpm repacks that .deb, so a dependency Fedora or openSUSE lacks fails the
+  # pull request too. release.yml's linux-rpm job does the same for the real package.
+  rpm:
+    name: Repack as .rpm (Fedora, openSUSE)
+    needs: build-test
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # The bare runner provides the Docker daemon for the installation tests.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-ci-deb
+          path: deb
+
+      - name: Build the .rpm and install it on both distributions
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          scripts/build-rpm.sh deb/topdrawer-ci.deb dist
+          scripts/test-rpm.sh dist/topdrawer-*.rpm sh -c 'topdrawerd --version && topdrawer-shell --version'

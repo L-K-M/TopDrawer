@@ -182,9 +182,10 @@ jobs:
           [ "$failed" -eq 0 ] || exit 1
 
   # ---------------------------------------------------------------------------
-  # Linux (LP-30): the Debian package. Built in the same pinned swift:6.3-noble
-  # container Linux CI uses, installed into a pristine Ubuntu 24.04 container as a
-  # smoke test, then attached to the release the macOS job published.
+  # Linux (LP-30): the Debian package, and the .rpm repacked from it. Built in the
+  # same pinned swift:6.3-noble container Linux CI uses, installed into pristine
+  # Ubuntu, Fedora and openSUSE containers as a smoke test, then attached to the
+  # release the macOS job published.
   # ---------------------------------------------------------------------------
 
   # The Linux tests, exactly as Linux CI runs them (one job definition, reused): a
@@ -257,18 +258,27 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Install it where a tester would: a pristine Ubuntu 24.04 image with nothing
+  # Install it where a tester would: a pristine Ubuntu image with nothing
   # pre-installed, so Depends must pull every runtime library on their own. Then
   # run both executables headless and drive the daemon over a private session bus.
+  # 26.04 as well: a library that changed its name since 24.04 only shows there.
   linux-smoke:
-    name: Install smoke test (pristine Ubuntu 24.04)
+    name: Install smoke test (pristine Ubuntu ${{ matrix.ubuntu }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: linux-deb
     permissions:
       contents: read
-    # ubuntu:24.04 as of 2026-09-04, pinned by digest like every other image here.
-    container: ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517
+    strategy:
+      matrix:
+        # Pinned by digest like every other image here: 24.04 as of 2026-09-04,
+        # 26.04 as of 2026-12-27.
+        include:
+          - ubuntu: '24.04'
+            digest: sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517
+          - ubuntu: '26.04'
+            digest: sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    container: ubuntu:${{ matrix.ubuntu }}@${{ matrix.digest }}
     steps:
       # Workspace-relative (see the linux-deb job): the runner translates it for
       # the container, unlike the `runner.temp` context.
@@ -316,14 +326,56 @@ jobs:
             kill "$pid"
           '
 
-  # Attach the .deb to the release the macOS job created, add the Linux section to
-  # its notes, and verify the published bytes — the same download-and-compare the
+  # The same files as an .rpm. Fedora and openSUSE resolve its dependencies in
+  # pristine containers, and both executables must report the tag's version there.
+  linux-rpm:
+    name: Repack as .rpm (Fedora, openSUSE)
+    # The bare runner provides the Docker daemon for the installation tests.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: linux-deb
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-deb
+          path: deb
+
+      - name: Build the .rpm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          scripts/build-rpm.sh deb/*.deb dist
+
+      - name: Install it and check both executables' version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          # shellcheck disable=SC2016 # the container's shell expands $1
+          scripts/test-rpm.sh dist/topdrawer-*.rpm sh -euc '
+            test "$(topdrawerd --version)" = "topdrawerd $1"
+            test "$(topdrawer-shell --version)" = "topdrawer-shell $1"
+          ' sh "$VERSION"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-rpm
+          path: dist/*.rpm
+          if-no-files-found: error
+          retention-days: 14
+
+  # Attach both packages to the release the macOS job created, add the Linux section
+  # to its notes, and verify the published bytes — the same download-and-compare the
   # macOS job does. Runs on the plain runner (gh is preinstalled there).
   publish-linux:
-    name: Attach the .deb to the release
+    name: Attach the Linux packages to the release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [release, linux-smoke]
+    needs: [release, linux-smoke, linux-rpm]
     # The workflow-level grant already covers this job; stated here too because it is
     # the one Linux job that writes (the others narrow to contents: read).
     permissions:
@@ -337,12 +389,20 @@ jobs:
           name: linux-deb
           path: deb
 
-      - name: Upload the .deb to the GitHub Release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-rpm
+          path: rpm
+
+      - name: Upload both packages to the GitHub Release
         run: |
           DEB=$(find "$GITHUB_WORKSPACE/deb" -maxdepth 1 -name '*.deb' -print -quit)
           [ -n "$DEB" ] || { echo "::error::no .deb in the linux-deb artifact"; exit 1; }
-          gh release upload "$GITHUB_REF_NAME" "$DEB" --clobber
+          RPM=$(find "$GITHUB_WORKSPACE/rpm" -maxdepth 1 -name '*.rpm' -print -quit)
+          [ -n "$RPM" ] || { echo "::error::no .rpm in the linux-rpm artifact"; exit 1; }
+          gh release upload "$GITHUB_REF_NAME" "$DEB" "$RPM" --clobber
           echo "DEB=$DEB" >> "$GITHUB_ENV"
+          echo "RPM=$RPM" >> "$GITHUB_ENV"
 
       # Idempotent: a re-run of this job (after a later step failed) must not append
       # the section a second time.
@@ -358,11 +418,14 @@ jobs:
 
           $header
 
-          \`$(basename "$DEB")\` installs the Linux port on Ubuntu 24.04 or newer (amd64): the
-          daemon \`topdrawerd\` and the layer-shell frontend \`topdrawer-shell\`.
+          \`$(basename "$DEB")\` installs the Linux port on Ubuntu 24.04 or newer, and
+          \`$(basename "$RPM")\` on Fedora and openSUSE (both x86-64): the daemon
+          \`topdrawerd\` and the layer-shell frontend \`topdrawer-shell\`.
 
           \`\`\`sh
-          sudo apt install ./$(basename "$DEB")
+          sudo apt install ./$(basename "$DEB")                              # Ubuntu
+          sudo dnf install ./$(basename "$RPM")                             # Fedora
+          sudo zypper install --allow-unsigned-rpm ./$(basename "$RPM")     # openSUSE
           systemctl --user enable --now topdrawerd
           busctl --user call ch.lkmc.TopDrawer /ch/lkmc/TopDrawer ch.lkmc.TopDrawer1 Ping
           \`\`\`
@@ -381,13 +444,18 @@ jobs:
 
       # Same rule as the macOS assets: never trust an upload — compare what GitHub
       # serves against what was built, and take a mismatch down before failing.
-      - name: Verify the published asset
+      - name: Verify the published assets
         run: |
           mkdir "$RUNNER_TEMP/published"
-          gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/published" --pattern "$(basename "$DEB")"
-          if ! cmp -- "$DEB" "$RUNNER_TEMP/published/$(basename "$DEB")"; then
-            gh release delete-asset "$GITHUB_REF_NAME" "$(basename "$DEB")" -y \
-              || echo "::warning::failed to remove mismatched asset $(basename "$DEB") — take it down manually"
-            echo "::error::published $(basename "$DEB") differed from the built artifact and was removed"
-            exit 1
-          fi
+          status=0
+          for package in "$DEB" "$RPM"; do
+            name=$(basename "$package")
+            gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/published" --pattern "$name"
+            if ! cmp -- "$package" "$RUNNER_TEMP/published/$name"; then
+              gh release delete-asset "$GITHUB_REF_NAME" "$name" -y \
+                || echo "::warning::failed to remove mismatched asset $name — take it down manually"
+              echo "::error::published $name differed from the built artifact and was removed"
+              status=1
+            fi
+          done
+          exit "$status"

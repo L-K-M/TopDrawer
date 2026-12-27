@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Linux: releases attach an `.rpm` for Fedora and openSUSE next to the `.deb`.
+- Linux: the `.deb` installs on Ubuntu 26.04. The daemon no longer links
+  `libxml2`, whose library name changed.
 - The Clear button next to a tab's shortcut recorder hides while the recorder
   is listening; press ⌫ to clear from the keyboard.
 - A hotkey press that arrives just as its shortcut is changed or turned off no
