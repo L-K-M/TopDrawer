@@ -14,3 +14,17 @@ enum ExternalDropTarget: Hashable {
         }
     }
 }
+
+/// Drawer destinations perform moves themselves. A copy-only drag must
+/// never authorize moving the original file, including a move to Trash.
+enum DrawerDropOperation {
+    case copy, move
+
+    static func resolve(tab: TabKind, item: ItemKind?, hasFiles: Bool,
+                        allowsCopy: Bool, allowsMove: Bool) -> Self? {
+        guard tab == .items || tab == .folder else { return nil }
+        let moves = item == .trash || item == .folder || (tab == .folder && item != .application)
+        if moves { return hasFiles && allowsMove ? .move : nil }
+        return allowsCopy ? .copy : nil
+    }
+}
