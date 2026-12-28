@@ -2,6 +2,10 @@
 
 Top Drawer (repository: MacDring) is a Swift/Xcode macOS app with a Linux port in progress under `linux/`. CI builds and tests the app on every change (macOS via Xcode, the shared core and the Linux daemon/frontend via SwiftPM), and the release workflow produces an unsigned, ad-hoc-codesigned `.app` packaged as a `.zip` and `.dmg`, publishes a GitHub Release, and attaches a Linux `.deb`.
 
+**Mac jobs.** GitHub has few Mac machines, so the Mac jobs run only for releases and
+when started by hand (`gh workflow run ci.yml --ref <branch>`). On pull requests and
+pushes to `main` they are skipped.
+
 ## Workflows
 
 | Workflow | Trigger | Purpose |

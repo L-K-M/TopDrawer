@@ -4,6 +4,10 @@ Top Drawer (and its sibling app **Zap**) ship via **GitHub Actions** on macOS ru
 Five workflows do the work. Only the AI review needs a secret; nothing in the build,
 test or release path does:
 
+**Mac jobs.** GitHub has few Mac machines, so the Mac jobs run only for releases and
+when started by hand (`gh workflow run ci.yml --ref <branch>`). On pull requests and
+pushes to `main` they are skipped.
+
 | Workflow | Trigger | What it does |
 |---|---|---|
 | [`ci.yml`](workflows/ci.yml) | every pull request + push to `main` | `xcodebuild clean test` with **no code signing** — verifies the app builds and the XCTest suite passes |
