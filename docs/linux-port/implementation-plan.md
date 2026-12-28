@@ -25,8 +25,9 @@ first — see that item.)
 - You are on **Linux**. You can build and test everything Linux-side locally.
   You **cannot build macOS code locally** — the repos' existing macOS CI
   (`.github/workflows/ci.yml`, `xcodebuild` on a macOS runner) is your only macOS
-  validation. Treat a green macOS CI job as a merge requirement on every PR that
-  touches shared files.
+  validation. It runs only when started by hand (`gh workflow run ci.yml --ref
+  <branch>`): start it for every PR that touches shared files and merge once it
+  is green.
 - Swift toolchain: check `swift --version` first. If absent, install via
   [swiftly](https://www.swift.org/install/linux/) (Ubuntu 24.04 toolchain). If
   that fails, develop "CI-driven": push and let the Linux CI job be your compiler

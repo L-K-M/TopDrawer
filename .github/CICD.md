@@ -6,11 +6,15 @@ test or release path does:
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| [`ci.yml`](workflows/ci.yml) | every pull request + push to `main` | `xcodebuild clean test` with **no code signing** — verifies the app builds and the XCTest suite passes |
+| [`ci.yml`](workflows/ci.yml) | started by hand; skipped on pull requests and pushes to `main` | `xcodebuild clean test` with **no code signing** — verifies the app builds and the XCTest suite passes |
 | [`editor-web.yml`](workflows/editor-web.yml) | pull requests + pushes to `main` touching `EditorWeb/**` | type-checks and tests the notes editor bundle, runs its headless-Chromium smoke gates, and rebuilds `dist/` from the lockfile to prove the committed artifact matches its sources |
 | [`linux-ci.yml`](workflows/linux-ci.yml) | every pull request + push to `main`; also called by `release.yml` | builds and tests the shared core and the `linux/` daemon + frontend in the pinned `swift:6.3-noble` container (D-Bus tests under a private session bus) |
 | [`release.yml`](workflows/release.yml) | pushing a `v*` tag (e.g. `v1.2.0`; `v1.2.0-beta.1` for a pre-release) | builds a Release **without Developer ID signing or notarization**, ad-hoc signs it so it can launch, packages a **DMG** + **zip**, and creates a **GitHub Release** with both attached; separately builds the Linux **`.deb`**, smoke-tests it in a pristine Ubuntu 24.04 container, and attaches it to that release |
 | [`zai-code-review.yml`](workflows/zai-code-review.yml) | non-draft pull requests from branches in this repository | reviews the diff with GLM and posts the findings as PR comments. The one workflow that needs a secret (`ZAI_API_KEY`), and the one that never runs for a fork, because `pull_request_target` would hand that secret to untrusted code |
+
+**Mac jobs.** GitHub has few Mac machines, so the Mac jobs run only for releases and
+when started by hand (`gh workflow run ci.yml --ref <branch>`). On pull requests and
+pushes to `main` they are skipped.
 
 The macOS jobs run on `macos-15` (Apple Silicon) with a **pinned Xcode** (`16.2`). The app
 target has no third-party dependencies, so there's nothing to cache or install beyond the
