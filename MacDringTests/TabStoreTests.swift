@@ -981,6 +981,73 @@ final class TabStoreTests: XCTestCase {
         XCTAssertEqual(onDisk, futureJSON, "a newer-versioned document must never be rewritten by an older build")
     }
 
+    private func layoutData(_ tabs: [Tab]) throws -> Data {
+        try JSONEncoder().encode(LauncherDocument(tabs: tabs))
+    }
+
+    func testDuplicateTabIDsCannotReplaceTheCurrentLayout() throws {
+        let store = TabStore(storeURL: storeURL)
+        store.addTab(makeTab("Existing"))
+        let before = store.document
+        let tab = makeTab("One")
+        var other = makeTab("Two")
+        other.id = tab.id
+        XCTAssertFalse(store.importData(try layoutData([tab, other])))
+        XCTAssertEqual(store.document, before)
+    }
+
+    func testItemIDsMustBeUniqueAcrossAWholeTabIncludingGroups() throws {
+        let store = TabStore(storeURL: storeURL)
+        store.addTab(makeTab("Existing"))
+        let before = store.document
+        let child = DrawerItem(kind: .file, displayName: "Child")
+        func group() -> DrawerItem {
+            DrawerItem(kind: .group, displayName: "Group",
+                       children: [child, DrawerItem(kind: .file, displayName: "Other")])
+        }
+        let first = group()
+        let sameAsGroup = DrawerItem(id: first.id, kind: .file, displayName: "Duplicate")
+        for items in [[child, child], [first, child], [first, group()], [first, sameAsGroup]] {
+            var tab = makeTab()
+            tab.items = items
+            XCTAssertFalse(store.importData(try layoutData([tab])))
+            XCTAssertEqual(store.document, before)
+        }
+    }
+
+    func testSameItemIDInSeparateTabsCanBeEditedIndependently() throws {
+        let store = TabStore(storeURL: storeURL)
+        let item = DrawerItem(kind: .file, displayName: "Shared")
+        var one = makeTab("One")
+        var two = makeTab("Two")
+        one.items = [item]
+        two.items = [item]
+        XCTAssertTrue(store.importData(try layoutData([one, two])))
+        store.removeItem(id: item.id, fromTab: two.id)
+        XCTAssertEqual(store.tab(id: one.id)?.items.map(\.id), [item.id])
+        XCTAssertEqual(store.tab(id: two.id)?.items.count, 0)
+    }
+
+    func testDuplicateIDsInPrimaryRecoverFromBackupAndKeepOriginal() throws {
+        let tab = makeTab()
+        let data = try layoutData([tab, tab])
+        try assertRecoversFromBackupAndQuarantines(String(decoding: data, as: UTF8.self))
+    }
+
+    func testDuplicateIDsInOnlyBackupSurviveLaterSaves() throws {
+        let tab = makeTab()
+        let data = try layoutData([tab, tab])
+        try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try data.write(to: bakURL)
+        let store = TabStore(storeURL: storeURL)
+        XCTAssertFalse(store.loadedFromDisk)
+        store.addTab(makeTab("Fresh"))
+        store.saveNow()
+        store.saveNow()
+        XCTAssertEqual(try quarantineFiles().map { try Data(contentsOf: $0) }, [data])
+    }
+
     func testImportRejectsDocumentFromANewerVersion() throws {
         let store = TabStore(storeURL: storeURL)
         store.addTab(makeTab("Existing"))
