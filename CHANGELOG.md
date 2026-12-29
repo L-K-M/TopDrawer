@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- After you rearrange a drawer, Space now previews the same item that
+  Return would open when nothing is selected.
+
 ## 2.6.0 - 2026-12-28
 
 - Linux: releases attach an `.rpm` for Fedora and openSUSE next to the `.deb`.
