@@ -95,13 +95,16 @@ final class TabStore: ObservableObject {
             if let primaryData, !TabStore.quarantine(url, fileManager: fileManager) {
                 pendingRecovery.append(primaryData)
             }
-            if let data = try? Data(contentsOf: bakURL),
-               let (doc, partial) = TabStore.decode(data) {
+            let backup = try? Data(contentsOf: bakURL)
+            if let data = backup, let (doc, partial) = TabStore.decode(data) {
                 if partial { pendingRecovery.append(data) }
                 // Primary file missing/corrupt — recover from the backup.
                 self.document = TabStore.normalizingSlots(doc)
                 self.loadedFromDisk = true
             } else {
+                // A rejected backup can be the only copy. Preserve it before
+                // later saves can rotate the starter layout over it.
+                if let backup { pendingRecovery.append(backup) }
                 self.document = .empty
                 self.loadedFromDisk = false
             }
@@ -169,11 +172,32 @@ final class TabStore: ObservableObject {
                 NSLog("Top Drawer: launcher document contained tabs but none could be decoded")
                 return nil
             }
+            guard hasUniqueIDs(document) else {
+                NSLog("Top Drawer: launcher document contains duplicate tab or item IDs")
+                return nil
+            }
             return (document, report.droppedItems || rawTabs.count != document.tabs.count)
         } catch {
             NSLog("Top Drawer: couldn't decode launcher document: \(error)")
             return nil
         }
+    }
+
+    /// Tabs are addressed globally. Items are addressed within one tab,
+    /// including group containers and their children.
+    private static func hasUniqueIDs(_ document: LauncherDocument) -> Bool {
+        var tabIDs = Set<UUID>()
+        for tab in document.tabs {
+            guard tabIDs.insert(tab.id).inserted else { return false }
+            var itemIDs = Set<UUID>()
+            for item in tab.items {
+                guard itemIDs.insert(item.id).inserted else { return false }
+                for child in item.children {
+                    guard itemIDs.insert(child.id).inserted else { return false }
+                }
+            }
+        }
+        return true
     }
 
     // MARK: Reads
