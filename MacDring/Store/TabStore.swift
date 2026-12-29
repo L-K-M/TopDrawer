@@ -37,6 +37,10 @@ final class TabStore: ObservableObject {
     private let fileManager: FileManager
     private var saveWorkItem: DispatchWorkItem?
 
+    // Set during initialization, then accessed only on saveQueue. Keep the
+    // original bytes until they are safe outside the rotating backup pair.
+    private var pendingRecovery: [Data] = []
+
     struct BookmarkRepair {
         let original: Data
         let replacement: Data
@@ -77,7 +81,8 @@ final class TabStore: ObservableObject {
         try? fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
 
         let primaryData = try? Data(contentsOf: url)
-        if let primaryData, let doc = TabStore.decode(primaryData) {
+        if let primaryData, let (doc, partial) = TabStore.decode(primaryData) {
+            if partial { pendingRecovery.append(primaryData) }
             self.document = TabStore.normalizingSlots(doc)
             self.loadedFromDisk = true
         } else {
@@ -87,11 +92,12 @@ final class TabStore: ObservableObject {
             // save destroy it — first by rotating it over the good `.bak`, then,
             // if the store started empty and got seeded, by replacing it with a
             // starter document.
-            if primaryData != nil {
-                TabStore.quarantine(url, fileManager: fileManager)
+            if let primaryData, !TabStore.quarantine(url, fileManager: fileManager) {
+                pendingRecovery.append(primaryData)
             }
             if let data = try? Data(contentsOf: bakURL),
-               let doc = TabStore.decode(data) {
+               let (doc, partial) = TabStore.decode(data) {
+                if partial { pendingRecovery.append(data) }
                 // Primary file missing/corrupt — recover from the backup.
                 self.document = TabStore.normalizingSlots(doc)
                 self.loadedFromDisk = true
@@ -109,7 +115,7 @@ final class TabStore: ObservableObject {
 
     /// Moves a corrupt launcher file aside as `launcher.corrupt-<stamp>.json`
     /// so no save path can ever overwrite it. User data is never deleted here.
-    private static func quarantine(_ url: URL, fileManager: FileManager) {
+    private static func quarantine(_ url: URL, fileManager: FileManager) -> Bool {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
@@ -118,8 +124,10 @@ final class TabStore: ObservableObject {
         do {
             try fileManager.moveItem(at: url, to: dest)
             NSLog("Top Drawer: corrupt launcher document preserved at \(dest.lastPathComponent)")
+            return true
         } catch {
             NSLog("Top Drawer: couldn't quarantine corrupt launcher document: \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -146,9 +154,12 @@ final class TabStore: ObservableObject {
         return dir.appendingPathComponent("launcher.json")
     }
 
-    private static func decode(_ data: Data) -> LauncherDocument? {
+    private static func decode(_ data: Data) -> (document: LauncherDocument, partial: Bool)? {
         do {
-            let document = try JSONDecoder().decode(LauncherDocument.self, from: data)
+            let decoder = JSONDecoder()
+            let report = ItemDecodingReport()
+            if let key = ItemDecodingReport.key { decoder.userInfo[key] = report }
+            let document = try decoder.decode(LauncherDocument.self, from: data)
             guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let rawTabs = root["tabs"] as? [Any] else {
                 NSLog("Top Drawer: launcher document is missing a tabs array")
@@ -158,7 +169,7 @@ final class TabStore: ObservableObject {
                 NSLog("Top Drawer: launcher document contained tabs but none could be decoded")
                 return nil
             }
-            return document
+            return (document, report.droppedItems || rawTabs.count != document.tabs.count)
         } catch {
             NSLog("Top Drawer: couldn't decode launcher document: \(error)")
             return nil
@@ -316,7 +327,7 @@ final class TabStore: ObservableObject {
     /// Returns `false` without changing anything if the data can't be decoded safely.
     @discardableResult
     func importData(_ data: Data) -> Bool {
-        guard let doc = TabStore.decode(data) else { return false }
+        guard let (doc, _) = TabStore.decode(data) else { return false }
         guard doc.version <= LauncherDocument.currentVersion else {
             NSLog("Top Drawer: imported layout is version \(doc.version), newer than this build's \(LauncherDocument.currentVersion) — refusing import so newer data isn't downgraded")
             return false
@@ -889,6 +900,16 @@ final class TabStore: ObservableObject {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(snapshot)
+            // A second ordinary save would evict a partially decoded layout
+            // from .bak. If preservation fails, leave both files untouched
+            // and retry on the next save through the normal error path.
+            while let original = pendingRecovery.last {
+                let recovery = storeURL.deletingLastPathComponent()
+                    .appendingPathComponent("launcher.corrupt-\(UUID().uuidString).json")
+                try original.write(to: recovery, options: .atomic)
+                pendingRecovery.removeLast()
+                NSLog("Top Drawer: original launcher document preserved at \(recovery.lastPathComponent)")
+            }
             let previous = fileManager.fileExists(atPath: storeURL.path)
                 ? try? Data(contentsOf: storeURL)
                 : nil

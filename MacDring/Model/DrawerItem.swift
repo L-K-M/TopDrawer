@@ -105,8 +105,7 @@ struct DrawerItem: Codable, Identifiable, Equatable {
         isLocked = c.decodeLenient(Bool.self, forKey: .isLocked, fallback: false)
         slot = PersistedLayoutBounds.normalizedSlot(try c.decodeIfPresent(Int.self, forKey: .slot) ?? -1)
         date = try c.decodeIfPresent(Date.self, forKey: .date)
-        children = c.decodeLenient([FailableDrawerItem].self, forKey: .children, fallback: [])
-            .compactMap(\.item)
+        children = c.drawerItems(forKey: .children, decoder: decoder)
     }
 
     /// Encodes explicitly so `children` is written only for groups — keeping a plain

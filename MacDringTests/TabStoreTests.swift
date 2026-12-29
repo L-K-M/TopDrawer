@@ -822,6 +822,77 @@ final class TabStoreTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: preserved, encoding: .utf8), corruptJSON)
     }
 
+    private func loadLayout(_ tabs: String, fromBackup: Bool = false) throws -> (TabStore, Data) {
+        let data = Data(#"{ "version": 1, "tabs": [ \#(tabs) ] }"#.utf8)
+        try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try data.write(to: fromBackup ? bakURL : storeURL)
+        return (TabStore(storeURL: storeURL), data)
+    }
+
+    private let anchor = #""anchor":{"displayUUID":"D1","edge":"right","position":0.5}"#
+
+    func testPartiallyReadableTabsSurviveBackupRotation() throws {
+        let (store, original) = try loadLayout("""
+        {"title":"First",\(anchor)}, {"title":"Missing anchor"}, {"title":"Third",\(anchor)}
+        """)
+        XCTAssertEqual(store.tabs.map(\.title), ["First", "Third"])
+        store.addTab(makeTab("Fourth"))
+        store.saveNow()
+        store.addTab(makeTab("Fifth"))
+        store.saveNow()
+
+        XCTAssertNil(store.persistenceError)
+        XCTAssertEqual(try quarantineFiles().map { try Data(contentsOf: $0) }, [original])
+        XCTAssertEqual(TabStore(storeURL: storeURL).tabs.map(\.title), ["First", "Third", "Fourth", "Fifth"])
+        let backup = try JSONDecoder().decode(LauncherDocument.self, from: Data(contentsOf: bakURL))
+        XCTAssertEqual(backup.tabs.map(\.title), ["First", "Third", "Fourth"])
+    }
+
+    func testPartialBackupKeepsOriginalNestedItemsAfterTwoSaves() throws {
+        let (store, original) = try loadLayout("""
+        {\(anchor),"items":[{"kind":"group","children":[{"displayName":"Good"},{"id":123}]}]}
+        """, fromBackup: true)
+        XCTAssertEqual(store.tabs.first?.items.map(\.displayName), ["Good"])
+        store.saveNow()
+        store.saveNow()
+        XCTAssertEqual(try quarantineFiles().map { try Data(contentsOf: $0) }, [original])
+    }
+
+    func testMalformedItemListIsPreserved() throws {
+        let (store, original) = try loadLayout(#"{\#(anchor),"items":{"id":"unreadable"}}"#)
+        XCTAssertTrue(store.loadedFromDisk)
+        store.saveNow()
+        store.saveNow()
+        XCTAssertEqual(try quarantineFiles().map { try Data(contentsOf: $0) }, [original])
+    }
+
+    func testRecoveryRetriesAfterTheContainingFolderReturns() throws {
+        let (store, original) = try loadLayout(#"{\#(anchor),"items":[{"id":123}]}"#)
+        let directory = storeURL.deletingLastPathComponent()
+        let moved = directory.appendingPathExtension("unavailable")
+        try FileManager.default.moveItem(at: directory, to: moved)
+        defer { try? FileManager.default.removeItem(at: moved) }
+
+        store.saveNow()
+        XCTAssertNotNil(store.persistenceError)
+        try FileManager.default.moveItem(at: moved, to: directory)
+        XCTAssertEqual(try Data(contentsOf: storeURL), original)
+
+        store.saveNow()
+        store.saveNow()
+        XCTAssertNil(store.persistenceError)
+        XCTAssertEqual(try quarantineFiles().map { try Data(contentsOf: $0) }, [original])
+    }
+
+    func testOptionalFieldDefaultsDoNotQuarantineAReadableLayout() throws {
+        let (store, _) = try loadLayout(#"{\#(anchor),"kind":"future","title":123}"#)
+        XCTAssertEqual(store.tabs.count, 1)
+        store.saveNow()
+        store.saveNow()
+        XCTAssertTrue(try quarantineFiles().isEmpty)
+    }
+
     func testRecoversFromBackupWhenLenientDecodingDropsEveryPrimaryTab() throws {
         let corruptJSON = """
         { "version": 1,
