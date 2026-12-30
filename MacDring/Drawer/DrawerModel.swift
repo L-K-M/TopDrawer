@@ -236,9 +236,19 @@ final class DrawerModel: ObservableObject {
             }
             return
         }
-        let items = isSearching ? searchResults : visibleItems.sorted { $0.slot < $1.slot }
-        selectedItemID = DrawerNavigation.nextID(in: items, current: selectedItemID,
+        selectedItemID = DrawerNavigation.nextID(in: keyboardItems, current: selectedItemID,
             direction: direction, columns: columns, layout: isSearching ? .list : layout)
+    }
+
+    /// Rearranging a drawer changes slots without reordering the stored array.
+    /// Keep the search ranking when filtering and use slot order otherwise.
+    private var keyboardItems: [DrawerItem] {
+        isSearching ? searchResults : visibleItems.sorted { $0.slot < $1.slot }
+    }
+
+    private var keyboardTarget: DrawerItem? {
+        let results = keyboardItems
+        return selectedItemID.flatMap { id in results.first { $0.id == id } } ?? results.first
     }
 
     /// Launches the selected result (Return) — or the top result if none is selected.
@@ -249,9 +259,7 @@ final class DrawerModel: ObservableObject {
             if let target { onCopyClipboardEntry?(target.id) }
             return
         }
-        let results = isSearching ? searchResults : visibleItems.sorted { $0.slot < $1.slot }
-        let target = selectedItemID.flatMap { id in results.first { $0.id == id } } ?? results.first
-        guard let target else { return }
+        guard let target = keyboardTarget else { return }
         if target.isGroup { openGroupID = target.id } else { onLaunch?(target) }
     }
 
@@ -261,10 +269,7 @@ final class DrawerModel: ObservableObject {
     @discardableResult
     func previewSelection() -> Bool {
         guard kind != .clipboard else { return false }
-        // Same top-result fallback as Return, so Space is useful before any
-        // arrow-key selection and while a filter is active.
-        let item = selectedItemID.flatMap { id in displayedItems.first { $0.id == id } } ?? displayedItems.first
-        guard let item else { return false }
+        guard let item = keyboardTarget else { return false }
         if item.kind == .url, let url = item.url, ItemPreviewPolicy.isWebsite(url) {
             onPreviewWebsite?(item)
             return true

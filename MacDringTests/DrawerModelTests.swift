@@ -381,6 +381,40 @@ final class DrawerModelTests: XCTestCase {
         XCTAssertEqual(previewed?.id, items[0].id)
     }
 
+    func testSpaceAndReturnUseSlotOrderAfterRearrangingFiles() {
+        let model = DrawerModel()
+        let later = DrawerItem(kind: .file, displayName: "Later", slot: 8)
+        let first = DrawerItem(kind: .file, displayName: "First", slot: 2)
+        model.items = [later, first]
+        XCTAssertNil(model.selectedItemID)
+
+        var previewed: UUID?
+        var launched: UUID?
+        model.onPreviewItem = { previewed = $0.id }
+        model.onLaunch = { launched = $0.id }
+        XCTAssertTrue(model.previewSelection())
+        model.launchSelection()
+        XCTAssertEqual(launched, first.id)
+        XCTAssertEqual(previewed, launched)
+
+        model.selectedItemID = later.id
+        XCTAssertTrue(model.previewSelection())
+        model.launchSelection()
+        XCTAssertEqual(launched, later.id)
+        XCTAssertEqual(previewed, launched)
+    }
+
+    func testSpaceDoesNotSkipAnEarlierGroupToPreviewALaterFile() {
+        let model = DrawerModel()
+        let file = DrawerItem(kind: .file, displayName: "File", slot: 3)
+        let group = DrawerItem(kind: .group, displayName: "Group", slot: 0)
+        model.items = [file, group]
+        model.onPreviewItem = { _ in XCTFail("The file is below the group") }
+        XCTAssertFalse(model.previewSelection())
+        model.launchSelection()
+        XCTAssertEqual(model.openGroupID, group.id)
+    }
+
     func testPreviewFallsBackToTopSearchResultWithNoSelection() {
         let model = DrawerModel()
         model.kind = .folder
