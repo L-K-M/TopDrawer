@@ -17,6 +17,34 @@ extension KeyedDecodingContainer {
     }
 }
 
+/// One synchronous document decode. Record omissions before groups are
+/// dissolved or promoted, when counting the surviving items would be ambiguous.
+final class ItemDecodingReport {
+    static let key = CodingUserInfoKey(rawValue: "TopDrawer.itemDecodingReport")
+    var droppedItems = false
+}
+
+extension KeyedDecodingContainer {
+    func drawerItems(forKey key: Key, decoder: Decoder) -> [DrawerItem] {
+        do {
+            let entries = try decodeIfPresent([FailableDrawerItem].self, forKey: key) ?? []
+            let items = entries.compactMap(\.item)
+            if items.count == entries.count { return items }
+            recordLoss(in: decoder)
+            return items
+        } catch {
+            // Preserve the original even when the collection itself is unreadable.
+            recordLoss(in: decoder)
+            return []
+        }
+    }
+
+    private func recordLoss(in decoder: Decoder) {
+        guard let key = ItemDecodingReport.key else { return }
+        (decoder.userInfo[key] as? ItemDecodingReport)?.droppedItems = true
+    }
+}
+
 /// Decodes a single `DrawerItem` without throwing: an unreadable element yields
 /// `nil` (and is filtered out) rather than failing the whole `[DrawerItem]`
 /// decode — which would take the entire tab down with it. The same pattern as
