@@ -3,6 +3,26 @@ import XCTest
 
 final class ExternalDropTargetTests: XCTestCase {
 
+    func testFileMovesRequirePermissionFromSource() {
+        for (tab, item) in [(TabKind.folder, nil as ItemKind?), (.items, .folder), (.items, .trash)] {
+            XCTAssertEqual(DrawerDropOperation.resolve(tab: tab, item: item, hasFiles: true,
+                                                      allowsCopy: true, allowsMove: true), .move)
+            XCTAssertNil(DrawerDropOperation.resolve(tab: tab, item: item, hasFiles: true,
+                                                    allowsCopy: true, allowsMove: false))
+            XCTAssertNil(DrawerDropOperation.resolve(tab: tab, item: item, hasFiles: false,
+                                                    allowsCopy: true, allowsMove: true))
+        }
+    }
+
+    func testAddingLinksAndOpeningWithAppsDoesNotMoveFiles() {
+        XCTAssertEqual(DrawerDropOperation.resolve(tab: .items, item: nil, hasFiles: false,
+                                                  allowsCopy: true, allowsMove: false), .copy)
+        XCTAssertEqual(DrawerDropOperation.resolve(tab: .folder, item: .application, hasFiles: true,
+                                                  allowsCopy: true, allowsMove: true), .copy)
+        XCTAssertNil(DrawerDropOperation.resolve(tab: .items, item: nil, hasFiles: true,
+                                                allowsCopy: false, allowsMove: true))
+    }
+
     func testTopLevelPlacementContextIsExplicitAndOptional() {
         let topLevelItem = ExternalDropTarget.occupiedItem(
             id: UUID(), topLevelPlacementSlot: 4)

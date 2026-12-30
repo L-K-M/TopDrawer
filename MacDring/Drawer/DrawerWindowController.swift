@@ -96,18 +96,32 @@ private final class DrawerHostingView: NSHostingView<DrawerView> {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { updateDrag(sender) }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { updateDrag(sender) }
 
-    private func updateDrag(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard let model = droppableModel(sender) else { return [] }
-        // Equality-guard both writes: `draggingUpdated` fires per mouse-move, and a
-        // `@Published` setter emits objectWillChange even for an identical value —
-        // unguarded, every drag frame re-invalidated the whole drawer twice.
+    private func destination(_ sender: NSDraggingInfo) -> (DrawerModel, ExternalDropTarget?, NSDragOperation)? {
+        guard let model = droppableModel(sender) else { return nil }
         let target = target(at: sender.draggingLocation, model)
+        let item = model.item(forExternalDropTarget: target)
+        let mask = sender.draggingSourceOperationMask
+        let files = sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self],
+                                                            options: [.urlReadingFileURLsOnly: true])
+        guard let operation = DrawerDropOperation.resolve(tab: model.kind, item: item?.kind, hasFiles: files,
+                                                          allowsCopy: mask.contains(.copy),
+                                                          allowsMove: mask.contains(.move)) else { return nil }
+        return (model, target, operation == .move ? .move : .copy)
+    }
+
+    private func updateDrag(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard let (model, target, operation) = destination(sender) else {
+            if model?.fileDropTarget != nil { model?.fileDropTarget = nil }
+            if model?.isDropTargeted == true { model?.isDropTargeted = false }
+            return []
+        }
+        // Avoid invalidating the drawer on every mouse movement.
         if model.fileDropTarget != target { model.fileDropTarget = target }
         // Whole-drawer highlight: even over the header/margins (no target under
         // the cursor) the drag is acceptable — releasing adds to the tab — and
         // the outline brightening is the only feedback saying so.
         if !model.isDropTargeted { model.isDropTargeted = true }
-        return .copy
+        return operation
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
@@ -121,18 +135,18 @@ private final class DrawerHostingView: NSHostingView<DrawerView> {
     }
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        droppableModel(sender) != nil
+        destination(sender) != nil
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let model = droppableModel(sender) else { return false }
-        let target = target(at: sender.draggingLocation, model)
+        guard let (model, target, operation) = destination(sender) else { return false }
         let urls = (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
                                                           options: pasteboardOptions(for: model)) as? [URL]) ?? []
         model.fileDropTarget = nil
         model.isDropTargeted = false
-        guard !urls.isEmpty else { return false }
-        model.onDropFiles?(urls, target)   // routed by TabController (open-with / move-in / add)
+        guard !urls.isEmpty, let drop = model.onDropFiles else { return false }
+        if operation == .move && !urls.allSatisfy(\.isFileURL) { return false }
+        drop(urls, target)   // routed by TabController (open-with / move-in / add)
         return true
     }
 }

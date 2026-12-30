@@ -995,7 +995,8 @@ final class TabController {
             }
             return
         }
-        if let target, target.kind == .folder, let directory = BookmarkResolver.url(for: target) {
+        if let target, target.kind == .folder {
+            guard let directory = BookmarkResolver.url(for: target) else { return }
             moveFilesWithUndo(fileURLs, into: directory)   // only files can be filed in
             if tab.kind == .folder { refreshOpenDrawer() }
             return
